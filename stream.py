@@ -12,6 +12,7 @@ import tempfile
 import uuid
 from datetime import datetime
 from pyrogram import filters
+from pyrogram.errors import FloodWait
 from safe_repo import app
 from safe_repo.core.func import (
     choose_progress_style,
@@ -37,6 +38,7 @@ from safe_repo.core.workers import get_worker_manager, register_handler
 logger = logging.getLogger(__name__)
 LINK_PROGRESS_STICKERS = ("🎬", "🎞️", "🍿", "📽️", "✨")
 LINK_PROGRESS_SPINNERS = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+LINK_PROGRESS_EDIT_INTERVAL_SECONDS = 5.0
 
 
 def format_progress_bar(
@@ -78,6 +80,20 @@ def format_failure_message(reason="Stream setup failed"):
         "Large files ke liye bot ko public stream channel mein post permission "
         "chahiye. Website player ke liye `PUBLIC_BASE_URL` bhi set hona chahiye."
     )
+
+
+async def edit_stream_status(sender, message_id, text):
+    """Edit a stream status without blocking for Telegram flood waits."""
+    try:
+        await app.edit_message_text(sender, message_id, text)
+        return True
+    except FloodWait as error:
+        logger.warning(
+            "Skipping stream status edit because Telegram requested a "
+            "%s-second flood wait.",
+            error.value,
+        )
+        return False
 
 
 def get_archive_chat_ids():
@@ -603,7 +619,7 @@ async def send_stream_link(
             else "Download nahi hua; public channel par media copy kar rahe hain",
             indicator=loading_session.current_indicator,
         )
-        await app.edit_message_text(
+        await edit_stream_status(
             sender,
             status_message.id,
             loading_session.current_text,
@@ -621,7 +637,10 @@ async def send_stream_link(
         frame = 0
         while not link_task.done():
             try:
-                await asyncio.wait_for(asyncio.shield(link_task), timeout=0.8)
+                await asyncio.wait_for(
+                    asyncio.shield(link_task),
+                    timeout=LINK_PROGRESS_EDIT_INTERVAL_SECONDS,
+                )
             except asyncio.TimeoutError:
                 frame += 1
                 loading_session.current_text = format_progress_bar(
@@ -631,7 +650,7 @@ async def send_stream_link(
                     frame=frame,
                     indicator=loading_session.current_indicator,
                 )
-                await app.edit_message_text(
+                await edit_stream_status(
                     sender,
                     status_message.id,
                     loading_session.current_text,
@@ -644,11 +663,11 @@ async def send_stream_link(
         if public_link.get("duplicate"):
             text = "♻️ **This media is already in your study library.**\n\n" + text
         await complete_loading_animation(status_message, loading_session)
-        await app.edit_message_text(sender, status_message.id, text)
+        await edit_stream_status(sender, status_message.id, text)
     except Exception as e:
         logger.error(f"send_stream_link failed: {e}")
         await stop_loading_animation(loading_session)
-        await app.edit_message_text(
+        await edit_stream_status(
             sender,
             status_message.id,
             format_failure_message(str(e)),

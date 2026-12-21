@@ -35,6 +35,15 @@ def test_progress_stickers_show_once_before_the_cycle_repeats():
     assert session.next_sticker() != stickers[-1]
 
 
+def test_loading_stickers_alternate_once_per_new_task():
+    first = ProgressSession()
+    second = ProgressSession()
+
+    assert first.loading_sticker != second.loading_sticker
+    assert first.loading_sticker in (ANIMATED_STICKER_1, ANIMATED_STICKER_4)
+    assert second.loading_sticker in (ANIMATED_STICKER_1, ANIMATED_STICKER_4)
+
+
 def test_transfer_progress_edits_message_and_shows_sticker():
     class ProgressMessage:
         text = None
@@ -107,11 +116,11 @@ def test_transfer_progress_sends_one_real_telegram_sticker(monkeypatch, tmp_path
 
     asyncio.run(run_progress())
 
-    assert message.sent_stickers == [ANIMATED_STICKER_1]
+    assert message.sent_stickers == [session.loading_sticker]
     assert message.sticker_messages[0].deleted
 
 
-def test_loading_animation_rotates_fixed_stickers_and_unicode(monkeypatch):
+def test_loading_animation_shows_one_sticker_and_no_loop(monkeypatch):
     class StickerMessage:
         def __init__(self):
             self.deleted = False
@@ -145,13 +154,9 @@ def test_loading_animation_rotates_fixed_stickers_and_unicode(monkeypatch):
         session = func_module.ProgressSession()
         session.current_text = message.text
         await start_loading_animation(message, session)
-        assert message.sent_stickers == [ANIMATED_STICKER_1]
+        assert message.sent_stickers == [session.loading_sticker]
         await asyncio.sleep(0.015)
-        assert "⏳" in session.current_text
-        await asyncio.sleep(0.01)
-        assert message.sent_stickers[-1] == ANIMATED_STICKER_4
-        await asyncio.sleep(0.01)
-        assert "🥳" in session.current_text
+        assert message.sent_stickers == [session.loading_sticker]
         await stop_loading_animation(session)
 
     asyncio.run(run_test())

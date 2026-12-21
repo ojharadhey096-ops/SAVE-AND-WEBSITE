@@ -1,5 +1,7 @@
 import asyncio
 
+from pyrogram.errors import FloodWait
+
 from safe_repo.modules import stream as stream_module
 from safe_repo.modules.stream import build_local_file_name, has_media_payload, get_archive_chat_ids, format_progress_bar
 from safe_repo.core import get_func
@@ -28,6 +30,17 @@ def run_direct_media_job(monkeypatch, message):
             {"chat_id": 123, "message_id": 456, "status_message_id": 789}
         )
     )
+
+
+def test_stream_status_edit_skips_flood_wait_without_sleeping(monkeypatch):
+    async def fake_edit_message_text(*_args):
+        raise FloodWait(185, "messages.EditMessage")
+
+    monkeypatch.setattr(stream_module.app, "edit_message_text", fake_edit_message_text)
+
+    result = asyncio.run(stream_module.edit_stream_status(123, 456, "status"))
+
+    assert result is False
 
 
 def test_build_local_file_name_uses_video_extension():

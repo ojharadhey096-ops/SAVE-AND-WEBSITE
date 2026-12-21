@@ -96,8 +96,9 @@ PROGRESS_BAR = (
 
 ANIMATED_STICKER_1 = "CAACAgIAAxkBAAJWIGspJxJK6haOC_6NCq77CQxgj8c0AAIqAQACUomRIz_Z0LQz8_8SPQQ"
 ANIMATED_STICKER_4 = "CAACAgIAAxkBAAJWKWspK1VTwa5w_FOI0akxRMj_F7TuAAKtDgACMpPwSLWp20i2z0xpPQQ"
-LOADING_SEQUENCE = (ANIMATED_STICKER_1, "⏳", ANIMATED_STICKER_4, "🥳")
 COMPLETION_EMOJI = "🎉"
+LOADING_STICKERS = (ANIMATED_STICKER_1, ANIMATED_STICKER_4)
+_loading_sticker_index = 0
 
 PROGRESS_STICKERS = [
     "🎉", "🥳", "😎", "🤩", "😍", "😇", "🤖", "👻", "💀", "🎃",
@@ -177,6 +178,7 @@ class ProgressSession:
         self.style_index = random.randrange(len(THEME_STYLES))
         self.stickers = random.sample(PROGRESS_STICKERS, len(PROGRESS_STICKERS))
         self.sticker_index = 0
+        self.loading_sticker = next_loading_sticker()
         self.last_update = None
         self.telegram_sticker_message = None
         self.telegram_sticker_attempted = False
@@ -206,6 +208,14 @@ class ProgressSession:
 
 def new_progress_session() -> ProgressSession:
     return ProgressSession()
+
+
+def next_loading_sticker() -> str:
+    """Alternate the one Telegram sticker shown for each new task."""
+    global _loading_sticker_index
+    sticker = LOADING_STICKERS[_loading_sticker_index % len(LOADING_STICKERS)]
+    _loading_sticker_index += 1
+    return sticker
 
 
 class PremiumLoadingManager:
@@ -462,8 +472,12 @@ async def _delete_temporary_sticker(session):
             else:
                 raise RuntimeError("The temporary sticker cannot be deleted.")
     except FloodWait as error:
-        await asyncio.sleep(error.value + 1)
-        await _delete_temporary_sticker(session)
+        logger.warning(
+            "Skipping temporary progress sticker deletion because Telegram "
+            "requested a %s-second flood wait.",
+            error.value,
+        )
+        session.temporary_sticker_message = None
     except Exception:
         logger.exception("Could not delete the temporary progress sticker.")
 
@@ -492,10 +506,10 @@ async def _show_temporary_sticker(message, session, sticker_file_id):
             sticker_file_id,
         )
     except FloodWait as error:
-        await asyncio.sleep(error.value + 1)
-        session.temporary_sticker_message = await _send_temporary_sticker(
-            message,
-            sticker_file_id,
+        logger.warning(
+            "Skipping temporary progress sticker because Telegram requested a "
+            "%s-second flood wait.",
+            error.value,
         )
 
 
@@ -507,47 +521,25 @@ async def _show_unicode_indicator(message, session, indicator):
     await _edit_message_text(message, session.current_text)
 
 
-async def _loading_animation_loop(message, session):
-    sequence_index = 1
-    try:
-        while not session.stop_event.is_set():
-            await asyncio.sleep(3)
-            if session.stop_event.is_set():
-                break
-            item = LOADING_SEQUENCE[sequence_index]
-            sequence_index = (sequence_index + 1) % len(LOADING_SEQUENCE)
-            try:
-                if item in (ANIMATED_STICKER_1, ANIMATED_STICKER_4):
-                    await _show_temporary_sticker(message, session, item)
-                else:
-                    await _show_unicode_indicator(message, session, item)
-            except FloodWait as error:
-                await asyncio.sleep(error.value + 1)
-            except Exception:
-                logger.exception("Premium loading animation step failed.")
-    except asyncio.CancelledError:
-        raise
-
-
 async def start_loading_animation(message, session):
-    """Start the fixed four-step loading animation for one task."""
+    """Show one alternating Telegram sticker for one task."""
     if session.completed:
         return
     session.user_id = _message_chat_id(message)
     premium_loading_manager.register(session)
     async with session.animation_lock:
-        if session.completed or (
-            session.animation_task is not None and not session.animation_task.done()
-        ):
+        if session.completed or session.telegram_sticker_attempted:
             return
+        session.telegram_sticker_attempted = True
         session.stop_event.clear()
         try:
-            await _show_temporary_sticker(message, session, ANIMATED_STICKER_1)
+            await _show_temporary_sticker(
+                message,
+                session,
+                session.loading_sticker,
+            )
         except Exception:
             logger.exception("Could not show the initial premium loading sticker.")
-        session.animation_task = asyncio.create_task(
-            _loading_animation_loop(message, session)
-        )
 
 
 async def stop_loading_animation(session):
