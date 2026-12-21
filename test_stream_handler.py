@@ -81,9 +81,12 @@ def test_get_archive_chat_ids_includes_configured_channel(monkeypatch):
 
 def test_format_progress_bar_contains_percentage_and_label():
     text = format_progress_bar(60, "Downloading media", "Please wait")
-    assert "60%" in text
+    assert "👑 PREMIUM LINK" in text
+    assert "🚀 𝗧𝗥𝗔𝗡𝗦𝗙𝗘𝗥 𝗔𝗖𝗧𝗜𝗩𝗘" in text
+    assert "60% COMPLETE" in text
     assert "Downloading media" in text
-    assert "Please wait" in text
+    assert "├ 📂 Please wait" in text
+    assert "🟢 Connection Active" in text
     assert any(sticker in text for sticker in stream_module.LINK_PROGRESS_STICKERS)
 
 

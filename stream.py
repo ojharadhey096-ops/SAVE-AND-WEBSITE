@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime
 from pyrogram import filters
 from safe_repo import app
-from safe_repo.core.func import new_progress_session, progress_bar
+from safe_repo.core.func import choose_progress_style, new_progress_session, progress_bar
 from config import STREAM_CHANNEL, STREAM_CHANNEL_USERNAME, CLONE_LOG_CHANNEL
 from safe_repo.core.media_links import (
     add_telegram_stream_entry,
@@ -33,16 +33,26 @@ LINK_PROGRESS_SPINNERS = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"
 
 
 def format_progress_bar(percent, title="Processing", note="Please wait", frame=0):
-    """Create a compact link-generation bar, independent of transfer progress."""
+    """Create the premium live-transfer bar for link-generation updates."""
     percent = max(0, min(100, int(percent)))
-    filled = max(1, int(round(percent / 10)))
-    empty = 10 - filled
-    bar = "█" * filled + "░" * empty
+    spinner = LINK_PROGRESS_SPINNERS[frame % len(LINK_PROGRESS_SPINNERS)]
+    sticker = LINK_PROGRESS_STICKERS[frame % len(LINK_PROGRESS_STICKERS)]
+    bar = choose_progress_style(percent, 5)
     return (
-        f"{LINK_PROGRESS_SPINNERS[frame % len(LINK_PROGRESS_SPINNERS)]} "
-        f"{LINK_PROGRESS_STICKERS[frame % len(LINK_PROGRESS_STICKERS)]} **{title}**\n"
-        f"[{bar}] {percent}%\n"
-        f"{note}"
+        "╔════════════════════════╗\n"
+        "     👑 PREMIUM LINK\n"
+        "╚════════════════════════╝\n\n"
+        "🚀 𝗧𝗥𝗔𝗡𝗦𝗙𝗘𝗥 𝗔𝗖𝗧𝗜𝗩𝗘\n"
+        f"{spinner} {sticker} **{title}**\n\n"
+        f"{bar}\n\n"
+        f"       ◉ {percent}% COMPLETE\n\n"
+        "╭─── 💠 LIVE TRANSFER\n"
+        "│\n"
+        f"├ 📂 {note}\n"
+        "│\n"
+        "╰── 🟢 Connection Active\n\n"
+        "━━━━━━━━━━━━━━━━━━━━━━━━\n"
+        "     💙 Powered 💚 by ❤️ RK"
     )
 
 
