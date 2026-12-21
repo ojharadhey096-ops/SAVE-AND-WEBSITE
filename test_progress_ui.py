@@ -54,10 +54,14 @@ def test_transfer_progress_edits_message_and_shows_sticker():
 
     assert message.text is not None
     assert session.stickers[0] in message.text
-    assert "📁 `video.mp4` · `mp4`" in message.text
-    assert f"📊 {choose_progress_style(50, session.style_index)}" in message.text
-    assert "Source Link:" in message.text
-    assert "⚡ `" in message.text and "⏳ `" in message.text
+    assert "👑 PREMIUM DOWNLOAD" in message.text
+    assert "🚀 𝗧𝗥𝗔𝗡𝗦𝗙𝗘𝗥 𝗔𝗖𝗧𝗜𝗩𝗘" in message.text
+    assert "◉ 50.0% COMPLETE" in message.text
+    assert "📂 `video.mp4` · `mp4`" in message.text
+    assert choose_progress_style(50, session.style_index) in message.text
+    assert "🔗 Source Link:" in message.text
+    assert "⚡ `" in message.text and "⏱️ `" in message.text
+    assert "🟢 Connection Active" in message.text
     assert "Powered by safe_repo" in message.text
 
 

@@ -75,14 +75,24 @@ async def get_seconds(time_string):
 
 
 PROGRESS_BAR = (
-    "╭─ {status} ─╮\n"
-    "{spinner} {sticker} **{theme}** `{percent}%`\n"
-    "📁 `{filename}` · `{extension}`\n"
-    "🔗 {link_label} {link}\n"
-    "📊 {bar}\n"
-    "📦 `{current}` / `{total}` · ⚡ `{speed}/s`\n"
-    "⏳ `{eta}` · 🎯 `{percent}% complete`\n"
-    "╰━━━━━━━━━━━━━━━━━━╯\n\n"
+    "╔════════════════════════╗\n"
+    "     👑 PREMIUM {kind}\n"
+    "╚════════════════════════╝\n\n"
+    "🚀 𝗧𝗥𝗔𝗡𝗦𝗙𝗘𝗥 𝗔𝗖𝗧𝗜𝗩𝗘\n"
+    "{spinner} {sticker} **{theme}**\n\n"
+    "{bar}\n\n"
+    "       ◉ {percent}% COMPLETE\n\n"
+    "╭─── 💠 LIVE TRANSFER\n"
+    "│\n"
+    "├ 📂 `{filename}` · `{extension}`\n"
+    "├ 🔗 {link_label} {link}\n"
+    "├ 📥 `{current}` / `{total}`\n"
+    "├ ⚡ `{speed}/s`\n"
+    "├ ⏱️ `{eta}` Remaining\n"
+    "│\n"
+    "╰── 🟢 Connection Active\n\n"
+    "━━━━━━━━━━━━━━━━━━━━━━━━\n"
+    "     💙 Powered 💚 by ❤️ RK\n"
     "💬 **{extra_title}** _“{extra_line1}”_ _“{extra_line2}”_\n"
     "👤 **By Radhey Kishan Ojha** · __Powered by safe_repo__\n"
     "📞 [t.me/Radheyojha096](https://t.me/Radheyojha096)"
@@ -238,7 +248,7 @@ def choose_progress_style(percentage: float, style_index=None) -> str:
     """Build a progress bar using one of twelve per-transfer visual styles."""
     style_index = random.randrange(len(THEME_STYLES)) if style_index is None else style_index
     style = THEME_STYLES[style_index][1]
-    segments = 20
+    segments = 10
     filled = int(round((min(max(percentage, 0), 100) / 100) * segments))
     # gradient fill colours (everything except the last = empty marker)
     fills = style[:-1]
@@ -331,7 +341,7 @@ async def progress_bar(current, total, *args):
 
         filename = os.path.basename(file_path) if file_path else "Unknown"
         extension = os.path.splitext(filename)[1][1:] if "." in filename else "unknown"
-        status = choose_status(ud_type, percentage)
+        kind = "DOWNLOAD" if "Download" in ud_type else "UPLOAD" if "Upload" in ud_type else "TRANSFER"
         theme = choose_theme(session.style_index)
         bar = choose_progress_style(percentage, session.style_index)
         spinner = choose_spinner()
@@ -356,7 +366,7 @@ async def progress_bar(current, total, *args):
             spinner = "📥"
 
         text = PROGRESS_BAR.format(
-            status=status,
+            kind=kind,
             spinner=spinner,
             sticker=sticker,
             filename=filename,
