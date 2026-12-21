@@ -13,7 +13,14 @@ import uuid
 from datetime import datetime
 from pyrogram import filters
 from safe_repo import app
-from safe_repo.core.func import choose_progress_style, new_progress_session, progress_bar
+from safe_repo.core.func import (
+    choose_progress_style,
+    complete_loading_animation,
+    new_progress_session,
+    progress_bar,
+    start_loading_animation,
+    stop_loading_animation,
+)
 from config import STREAM_CHANNEL, STREAM_CHANNEL_USERNAME, CLONE_LOG_CHANNEL
 from safe_repo.core.media_links import (
     add_telegram_stream_entry,
@@ -32,18 +39,25 @@ LINK_PROGRESS_STICKERS = ("🎬", "🎞️", "🍿", "📽️", "✨")
 LINK_PROGRESS_SPINNERS = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 
 
-def format_progress_bar(percent, title="Processing", note="Please wait", frame=0):
+def format_progress_bar(
+    percent,
+    title="Processing",
+    note="Please wait",
+    frame=0,
+    indicator=None,
+):
     """Create the premium live-transfer bar for link-generation updates."""
     percent = max(0, min(100, int(percent)))
     spinner = LINK_PROGRESS_SPINNERS[frame % len(LINK_PROGRESS_SPINNERS)]
     sticker = LINK_PROGRESS_STICKERS[frame % len(LINK_PROGRESS_STICKERS)]
+    indicator = indicator or f"{spinner} {sticker}"
     bar = choose_progress_style(percent, 5)
     return (
         "╔════════════════════════╗\n"
         "     👑 PREMIUM LINK\n"
         "╚════════════════════════╝\n\n"
         "🚀 𝗧𝗥𝗔𝗡𝗦𝗙𝗘𝗥 𝗔𝗖𝗧𝗜𝗩𝗘\n"
-        f"{spinner} {sticker} **{title}**\n\n"
+        f"{indicator} **{title}**\n\n"
         f"{bar}\n\n"
         f"       ◉ {percent}% COMPLETE\n\n"
         "╭─── 💠 LIVE TRANSFER\n"
@@ -209,6 +223,8 @@ async def download_media_payload(
     progress_sender=None,
     progress_message_id=None,
     progress_message=None,
+    progress_session=None,
+    complete_on_finish=True,
 ):
     """Download media with a fallback for forwarded files."""
     file_name = build_local_file_name(message)
@@ -226,14 +242,19 @@ async def download_media_payload(
         except Exception as error:
             logger.warning("Could not load media progress message: %s", error)
 
+    session = progress_session or new_progress_session()
+    session.complete_on_progress = complete_on_finish
     progress_args = (
         "📥 Downloading media...",
         status_message,
         time.time(),
         file_name,
         "",
-        new_progress_session(),
+        session,
     )
+
+    if status_message is not None:
+        await start_loading_animation(status_message, session)
 
     try:
         media_file = await get_worker_manager().run_download(
@@ -266,6 +287,13 @@ async def download_media_payload(
             os.remove(file_path)
         except OSError:
             logger.exception("Could not remove partial media download %s", file_path)
+
+    if status_message is not None:
+        if media_file:
+            if complete_on_finish:
+                await complete_loading_animation(status_message, session)
+        else:
+            await stop_loading_animation(session)
 
     if progress_sender and progress_message_id and media_file:
         try:
@@ -541,11 +569,20 @@ async def send_stream_link(
 ):
     """Create and send the website player link using one consistent response."""
     downloaded_here = False
+    loading_session = new_progress_session()
+    loading_session.current_indicator = "🚀"
+    loading_session.current_text = format_progress_bar(
+        15,
+        "Preparing website player",
+        "Starting media processing",
+        indicator=loading_session.current_indicator,
+    )
     if status_message is None:
         status_message = await app.send_message(
             chat_id=sender,
-            text=format_progress_bar(15, "Preparing website player", "Starting media processing"),
+            text=loading_session.current_text,
         )
+    await start_loading_animation(status_message, loading_session)
     try:
         if not media_file:
             media_file = await download_media_payload(
@@ -554,18 +591,22 @@ async def send_stream_link(
                 progress_sender=sender,
                 progress_message_id=status_message.id,
                 progress_message=status_message,
+                progress_session=loading_session,
+                complete_on_finish=False,
             )
             downloaded_here = bool(media_file)
+        loading_session.current_text = format_progress_bar(
+            60 if media_file else 55,
+            "Preparing website player" if media_file else "Trying channel fallback",
+            "Generating your watch link"
+            if media_file
+            else "Download nahi hua; public channel par media copy kar rahe hain",
+            indicator=loading_session.current_indicator,
+        )
         await app.edit_message_text(
             sender,
             status_message.id,
-            format_progress_bar(
-                60 if media_file else 55,
-                "Preparing website player" if media_file else "Trying channel fallback",
-                "Generating your watch link"
-                if media_file
-                else "Download nahi hua; public channel par media copy kar rahe hain",
-            ),
+            loading_session.current_text,
         )
         if folder_override:
             link_task = asyncio.create_task(
@@ -583,15 +624,17 @@ async def send_stream_link(
                 await asyncio.wait_for(asyncio.shield(link_task), timeout=0.8)
             except asyncio.TimeoutError:
                 frame += 1
+                loading_session.current_text = format_progress_bar(
+                    min(60 + frame, 95),
+                    "Preparing website player",
+                    "Generating your watch link",
+                    frame=frame,
+                    indicator=loading_session.current_indicator,
+                )
                 await app.edit_message_text(
                     sender,
                     status_message.id,
-                    format_progress_bar(
-                        min(60 + frame, 95),
-                        "Preparing website player",
-                        "Generating your watch link",
-                        frame=frame,
-                    ),
+                    loading_session.current_text,
                 )
         public_link = await link_task
         text = build_stream_reply_text(
@@ -600,9 +643,11 @@ async def send_stream_link(
         )
         if public_link.get("duplicate"):
             text = "♻️ **This media is already in your study library.**\n\n" + text
+        await complete_loading_animation(status_message, loading_session)
         await app.edit_message_text(sender, status_message.id, text)
     except Exception as e:
         logger.error(f"send_stream_link failed: {e}")
+        await stop_loading_animation(loading_session)
         await app.edit_message_text(
             sender,
             status_message.id,

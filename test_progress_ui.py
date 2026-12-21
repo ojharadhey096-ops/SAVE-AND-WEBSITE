@@ -4,7 +4,10 @@ import os
 import cv2
 import numpy as np
 
+import safe_repo.core.func as func_module
 from safe_repo.core.func import (
+    ANIMATED_STICKER_1,
+    ANIMATED_STICKER_4,
     PROGRESS_STICKERS,
     THEME_STYLES,
     ProgressSession,
@@ -12,6 +15,8 @@ from safe_repo.core.func import (
     get_link,
     get_message_link,
     progress_bar,
+    start_loading_animation,
+    stop_loading_animation,
     screenshot,
 )
 
@@ -53,16 +58,16 @@ def test_transfer_progress_edits_message_and_shows_sticker():
     )
 
     assert message.text is not None
-    assert session.stickers[0] in message.text
-    assert "👑 PREMIUM DOWNLOAD" in message.text
-    assert "🚀 𝗧𝗥𝗔𝗡𝗦𝗙𝗘𝗥 𝗔𝗖𝗧𝗜𝗩𝗘" in message.text
-    assert "◉ 50.0% COMPLETE" in message.text
-    assert "📂 `video.mp4` · `mp4`" in message.text
-    assert choose_progress_style(50, session.style_index) in message.text
-    assert "🔗 Source Link:" in message.text
-    assert "⚡ `" in message.text and "⏱️ `" in message.text
-    assert "🟢 Connection Active" in message.text
-    assert "Powered by safe_repo" in message.text
+    assert "💎 FILE DOWNLOADER" in message.text
+    assert "📥 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗜𝗡𝗚..." in message.text
+    assert "50.0%" in message.text
+    assert choose_progress_style(50, 5) in message.text
+    assert "File  : video.mp4" in message.text
+    assert "Size  :" in message.text
+    assert "Speed :" in message.text
+    assert "ETA   :" in message.text
+    assert "🟢 Transfer Active" in message.text
+    assert "Powered 💚 by ❤️ RK" in message.text
 
 
 def test_transfer_progress_sends_one_real_telegram_sticker(monkeypatch, tmp_path):
@@ -88,28 +93,68 @@ def test_transfer_progress_sends_one_real_telegram_sticker(monkeypatch, tmp_path
             self.sticker_messages.append(sticker_message)
             return sticker_message
 
-    monkeypatch.setenv("PROGRESS_STICKER_FILE_ID", "animated-sticker-file-id")
-    monkeypatch.setenv(
-        "PROGRESS_STICKER_CONFIG",
-        str(tmp_path / "progress_sticker.json"),
-    )
     message = ProgressMessage()
     session = ProgressSession()
 
-    asyncio.run(
-        progress_bar(
+    async def run_progress():
+        await progress_bar(
             50, 100, "📥 Downloading media...", message, 0, "video.mp4", "", session
         )
-    )
-    session.last_update = None
-    asyncio.run(
-        progress_bar(
+        session.last_update = None
+        await progress_bar(
             100, 100, "📥 Downloading media...", message, 0, "video.mp4", "", session
         )
-    )
 
-    assert message.sent_stickers == ["animated-sticker-file-id"]
+    asyncio.run(run_progress())
+
+    assert message.sent_stickers == [ANIMATED_STICKER_1]
     assert message.sticker_messages[0].deleted
+
+
+def test_loading_animation_rotates_fixed_stickers_and_unicode(monkeypatch):
+    class StickerMessage:
+        def __init__(self):
+            self.deleted = False
+
+        async def delete(self):
+            self.deleted = True
+
+    class ProgressMessage:
+        def __init__(self):
+            self.text = "📥 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗜𝗡𝗚..."
+            self.sent_stickers = []
+            self.sticker_messages = []
+
+        async def edit_text(self, text):
+            self.text = text
+
+        async def reply_sticker(self, sticker):
+            self.sent_stickers.append(sticker)
+            sticker_message = StickerMessage()
+            self.sticker_messages.append(sticker_message)
+            return sticker_message
+
+    async def run_test():
+        original_sleep = asyncio.sleep
+
+        async def fast_loading_sleep(delay):
+            await original_sleep(0.01 if delay == 3 else delay)
+
+        monkeypatch.setattr(func_module.asyncio, "sleep", fast_loading_sleep)
+        message = ProgressMessage()
+        session = func_module.ProgressSession()
+        session.current_text = message.text
+        await start_loading_animation(message, session)
+        assert message.sent_stickers == [ANIMATED_STICKER_1]
+        await asyncio.sleep(0.015)
+        assert "⏳" in session.current_text
+        await asyncio.sleep(0.01)
+        assert message.sent_stickers[-1] == ANIMATED_STICKER_4
+        await asyncio.sleep(0.01)
+        assert "🥳" in session.current_text
+        await stop_loading_animation(session)
+
+    asyncio.run(run_test())
 
 
 def test_link_extraction_handles_missing_text_and_caption_links():

@@ -9,6 +9,7 @@ import time
 import re
 import logging
 import tempfile
+import uuid
 from pathlib import Path
 from pyrogram import enums
 from config import CHANNEL_ID, OWNER_ID 
@@ -76,27 +77,27 @@ async def get_seconds(time_string):
 
 PROGRESS_BAR = (
     "╔════════════════════════╗\n"
-    "     👑 PREMIUM {kind}\n"
+    "     💎 FILE DOWNLOADER\n"
     "╚════════════════════════╝\n\n"
-    "🚀 𝗧𝗥𝗔𝗡𝗦𝗙𝗘𝗥 𝗔𝗖𝗧𝗜𝗩𝗘\n"
-    "{spinner} {sticker} **{theme}**\n\n"
-    "{bar}\n\n"
-    "       ◉ {percent}% COMPLETE\n\n"
-    "╭─── 💠 LIVE TRANSFER\n"
+    "{indicator} {status_action}\n\n"
+    "{bar}\n"
+    "          {percent}%\n\n"
+    "╭─── 📊 LIVE TRANSFER\n"
     "│\n"
-    "├ 📂 `{filename}` · `{extension}`\n"
-    "├ 🔗 {link_label} {link}\n"
-    "├ 📥 `{current}` / `{total}`\n"
-    "├ ⚡ `{speed}/s`\n"
-    "├ ⏱️ `{eta}` Remaining\n"
+    "├ 📁 File  : {filename}\n"
+    "├ 📦 Size  : {size_pair}\n"
+    "├ ⚡ Speed : {speed}/s\n"
+    "├ ⏳ ETA   : {eta}\n"
     "│\n"
-    "╰── 🟢 Connection Active\n\n"
+    "╰── 🟢 Transfer Active\n\n"
     "━━━━━━━━━━━━━━━━━━━━━━━━\n"
-    "     💙 Powered 💚 by ❤️ RK\n"
-    "💬 **{extra_title}** _“{extra_line1}”_ _“{extra_line2}”_\n"
-    "👤 **By Radhey Kishan Ojha** · __Powered by safe_repo__\n"
-    "📞 [t.me/Radheyojha096](https://t.me/Radheyojha096)"
+    "     💙 Powered 💚 by ❤️ RK"
 )
+
+ANIMATED_STICKER_1 = "CAACAgIAAxkBAAJWIGspJxJK6haOC_6NCq77CQxgj8c0AAIqAQACUomRIz_Z0LQz8_8SPQQ"
+ANIMATED_STICKER_4 = "CAACAgIAAxkBAAJWKWspK1VTwa5w_FOI0akxRMj_F7TuAAKtDgACMpPwSLWp20i2z0xpPQQ"
+LOADING_SEQUENCE = (ANIMATED_STICKER_1, "⏳", ANIMATED_STICKER_4, "🥳")
+COMPLETION_EMOJI = "🎉"
 
 PROGRESS_STICKERS = [
     "🎉", "🥳", "😎", "🤩", "😍", "😇", "🤖", "👻", "💀", "🎃",
@@ -179,6 +180,17 @@ class ProgressSession:
         self.last_update = None
         self.telegram_sticker_message = None
         self.telegram_sticker_attempted = False
+        self.task_id = uuid.uuid4().hex
+        self.user_id = None
+        self.animation_task = None
+        self.stop_event = asyncio.Event()
+        self.animation_lock = asyncio.Lock()
+        self.current_text = None
+        self.current_indicator = "📥"
+        self.temporary_sticker_message = None
+        self.completed = False
+        self.complete_on_progress = True
+        self.completion_cleanup_task = None
 
     def next_sticker(self) -> str:
         if self.sticker_index >= len(self.stickers):
@@ -194,6 +206,39 @@ class ProgressSession:
 
 def new_progress_session() -> ProgressSession:
     return ProgressSession()
+
+
+class PremiumLoadingManager:
+    """Keep one independent loading state for every user/task pair."""
+
+    def __init__(self):
+        self._sessions = {}
+
+    def register(self, session):
+        key = (session.user_id, session.task_id)
+        self._sessions[key] = session
+
+    def unregister(self, session):
+        self._sessions.pop((session.user_id, session.task_id), None)
+
+    def active_count(self, user_id):
+        return sum(1 for key in self._sessions if key[0] == user_id)
+
+    async def stop_all_for_user(self, user_id):
+        sessions = [
+            session
+            for (session_user_id, _), session in self._sessions.items()
+            if session_user_id == user_id
+        ]
+        await asyncio.gather(
+            *(stop_loading_animation(session) for session in sessions),
+            return_exceptions=True,
+        )
+        for session in sessions:
+            self.unregister(session)
+
+
+premium_loading_manager = PremiumLoadingManager()
 
 
 def get_progress_sticker_file_id() -> str:
@@ -316,10 +361,261 @@ def clean_link(link: str) -> str:
     return link.strip()
 
 
+def format_size_pair(current, total) -> str:
+    """Format two actual byte values in one common unit when possible."""
+    current_text = humanbytes(current)
+    total_text = humanbytes(total)
+    current_value, current_unit = current_text.rsplit(" ", 1)
+    total_value, total_unit = total_text.rsplit(" ", 1)
+    if current_unit == total_unit:
+        current_value = current_value.rstrip("0").rstrip(".") or "0"
+        total_value = total_value.rstrip("0").rstrip(".") or "0"
+        return f"{current_value} / {total_value} {current_unit}"
+    return f"{current_text} / {total_text}"
+
+
+def format_eta(seconds) -> str:
+    seconds = max(0, int(round(seconds)))
+    if seconds < 60:
+        return f"{seconds} Seconds"
+    minutes, remaining_seconds = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes} Minutes {remaining_seconds} Seconds"
+    hours, remaining_seconds = divmod(minutes, 60)
+    return f"{hours} Hours {remaining_seconds} Minutes"
+
+
+def _message_chat_id(message):
+    chat = getattr(message, "chat", None)
+    return getattr(chat, "id", None) or getattr(message, "chat_id", None)
+
+
+def _message_id(message):
+    return getattr(message, "id", None) or getattr(message, "message_id", None)
+
+
+async def _edit_message_text(message, text):
+    chat_id = _message_chat_id(message)
+    message_id = _message_id(message)
+    client = getattr(message, "_client", None)
+    if client and hasattr(client, "edit_message_text"):
+        await client.edit_message_text(
+            chat_id=chat_id,
+            message_id=message_id,
+            text=text,
+        )
+        return
+    get_bot = getattr(message, "get_bot", None)
+    bot = get_bot() if callable(get_bot) else None
+    if bot and hasattr(bot, "edit_message_text"):
+        await bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=message_id,
+            text=text,
+        )
+        return
+    if hasattr(message, "edit_text"):
+        await message.edit_text(text=text)
+        return
+    raise RuntimeError("The progress message does not support edit_message_text.")
+
+
+async def _send_temporary_sticker(message, sticker_file_id):
+    chat_id = _message_chat_id(message)
+    client = getattr(message, "_client", None)
+    if client and hasattr(client, "send_sticker"):
+        return await client.send_sticker(
+            chat_id=chat_id,
+            sticker=sticker_file_id,
+        )
+    get_bot = getattr(message, "get_bot", None)
+    bot = get_bot() if callable(get_bot) else None
+    if bot and hasattr(bot, "send_sticker"):
+        return await bot.send_sticker(
+            chat_id=chat_id,
+            sticker=sticker_file_id,
+        )
+    if hasattr(message, "reply_sticker"):
+        return await message.reply_sticker(sticker_file_id)
+    raise RuntimeError("The progress message does not support send_sticker.")
+
+
+async def _delete_temporary_sticker(session):
+    sticker_message = session.temporary_sticker_message
+    if sticker_message is None:
+        return
+    client = getattr(sticker_message, "_client", None)
+    chat_id = _message_chat_id(sticker_message)
+    message_id = _message_id(sticker_message)
+    try:
+        if client and hasattr(client, "delete_messages"):
+            await client.delete_messages(chat_id, [message_id])
+            session.temporary_sticker_message = None
+        elif hasattr(sticker_message, "delete"):
+            await sticker_message.delete()
+            session.temporary_sticker_message = None
+        else:
+            bot = getattr(sticker_message, "get_bot", lambda: None)()
+            if bot and hasattr(bot, "delete_message"):
+                await bot.delete_message(chat_id=chat_id, message_id=message_id)
+                session.temporary_sticker_message = None
+            else:
+                raise RuntimeError("The temporary sticker cannot be deleted.")
+    except FloodWait as error:
+        await asyncio.sleep(error.value + 1)
+        await _delete_temporary_sticker(session)
+    except Exception:
+        logger.exception("Could not delete the temporary progress sticker.")
+
+
+async def _replace_indicator(session, indicator):
+    if session.current_text is None:
+        return
+    current_indicator = session.current_indicator
+    if current_indicator and current_indicator in session.current_text:
+        updated_text = session.current_text.replace(
+            current_indicator,
+            indicator,
+            1,
+        )
+    else:
+        updated_text = session.current_text
+    session.current_indicator = indicator
+    session.current_text = updated_text
+
+
+async def _show_temporary_sticker(message, session, sticker_file_id):
+    await _delete_temporary_sticker(session)
+    try:
+        session.temporary_sticker_message = await _send_temporary_sticker(
+            message,
+            sticker_file_id,
+        )
+    except FloodWait as error:
+        await asyncio.sleep(error.value + 1)
+        session.temporary_sticker_message = await _send_temporary_sticker(
+            message,
+            sticker_file_id,
+        )
+
+
+async def _show_unicode_indicator(message, session, indicator):
+    await _delete_temporary_sticker(session)
+    if session.current_text is None:
+        return
+    await _replace_indicator(session, indicator)
+    await _edit_message_text(message, session.current_text)
+
+
+async def _loading_animation_loop(message, session):
+    sequence_index = 1
+    try:
+        while not session.stop_event.is_set():
+            await asyncio.sleep(3)
+            if session.stop_event.is_set():
+                break
+            item = LOADING_SEQUENCE[sequence_index]
+            sequence_index = (sequence_index + 1) % len(LOADING_SEQUENCE)
+            try:
+                if item in (ANIMATED_STICKER_1, ANIMATED_STICKER_4):
+                    await _show_temporary_sticker(message, session, item)
+                else:
+                    await _show_unicode_indicator(message, session, item)
+            except FloodWait as error:
+                await asyncio.sleep(error.value + 1)
+            except Exception:
+                logger.exception("Premium loading animation step failed.")
+    except asyncio.CancelledError:
+        raise
+
+
+async def start_loading_animation(message, session):
+    """Start the fixed four-step loading animation for one task."""
+    if session.completed:
+        return
+    session.user_id = _message_chat_id(message)
+    premium_loading_manager.register(session)
+    async with session.animation_lock:
+        if session.completed or (
+            session.animation_task is not None and not session.animation_task.done()
+        ):
+            return
+        session.stop_event.clear()
+        try:
+            await _show_temporary_sticker(message, session, ANIMATED_STICKER_1)
+        except Exception:
+            logger.exception("Could not show the initial premium loading sticker.")
+        session.animation_task = asyncio.create_task(
+            _loading_animation_loop(message, session)
+        )
+
+
+async def stop_loading_animation(session):
+    """Cancel one task animation and delete its temporary sticker."""
+    session.stop_event.set()
+    animation_task = session.animation_task
+    session.animation_task = None
+    if animation_task is not None and animation_task is not asyncio.current_task():
+        animation_task.cancel()
+        await asyncio.gather(animation_task, return_exceptions=True)
+    await _delete_temporary_sticker(session)
+    premium_loading_manager.unregister(session)
+
+
+async def _remove_completion_indicator(message, session):
+    await asyncio.sleep(3)
+    try:
+        current_text = await _get_current_message_text(message)
+        if current_text and COMPLETION_EMOJI in current_text:
+            await _edit_message_text(
+                message,
+                current_text.replace(COMPLETION_EMOJI, "", 1),
+            )
+            session.current_text = None
+    except Exception:
+        logger.exception("Could not remove the temporary completion indicator.")
+
+
+async def _get_current_message_text(message):
+    chat_id = _message_chat_id(message)
+    message_id = _message_id(message)
+    client = getattr(message, "_client", None)
+    if client and hasattr(client, "get_messages"):
+        current = await client.get_messages(chat_id, message_id)
+        return getattr(current, "text", None) or getattr(current, "caption", None)
+    get_bot = getattr(message, "get_bot", None)
+    bot = get_bot() if callable(get_bot) else None
+    if bot and hasattr(bot, "get_message"):
+        current = await bot.get_message(chat_id, message_id)
+        return getattr(current, "text", None) or getattr(current, "caption", None)
+    return getattr(message, "text", None)
+
+
+async def complete_loading_animation(message, session):
+    """Stop one task animation and show the completion emoji for 3 seconds."""
+    if session.completed:
+        return
+    session.completed = True
+    await stop_loading_animation(session)
+    try:
+        if session.current_text:
+            await _replace_indicator(session, COMPLETION_EMOJI)
+            await _edit_message_text(message, session.current_text)
+        else:
+            session.current_text = f"{COMPLETION_EMOJI} Task completed"
+            session.current_indicator = COMPLETION_EMOJI
+            await _edit_message_text(message, session.current_text)
+    except Exception:
+        logger.exception("Could not show the task completion indicator.")
+    if session.completion_cleanup_task is not None:
+        session.completion_cleanup_task.cancel()
+    session.completion_cleanup_task = asyncio.create_task(
+        _remove_completion_indicator(message, session)
+    )
+
+
 async def progress_bar(current, total, *args):
     try:
-        # Extract parameters from args
-        # args[0] = ud_type, args[1] = message, args[2] = start, args[3] = file_path, args[4] = source_link
         ud_type = args[0] if len(args) > 0 else "Processing..."
         message = args[1] if len(args) > 1 else None
         start = args[2] if len(args) > 2 else time.time()
@@ -340,68 +636,34 @@ async def progress_bar(current, total, *args):
         eta_seconds = 0 if speed == 0 else (total - current) / speed
 
         filename = os.path.basename(file_path) if file_path else "Unknown"
-        extension = os.path.splitext(filename)[1][1:] if "." in filename else "unknown"
-        kind = "DOWNLOAD" if "Download" in ud_type else "UPLOAD" if "Upload" in ud_type else "TRANSFER"
-        theme = choose_theme(session.style_index)
-        bar = choose_progress_style(percentage, session.style_index)
-        spinner = choose_spinner()
-        sticker = session.next_sticker()
-        extra_title, extra_line1, extra_line2 = choose_extra_text()
-        link = clean_link(source_link)
-
-        # Determine if this is download or upload based on ud_type
-        if "Downloading" in ud_type:
-            link_label = "🔗 Source Link:"
-        elif "Uploading" in ud_type:
-            link_label = "🔗 Destination Link:"
-        else:
-            link_label = "🔗 Link:"
-
-        # Pick a status emoji for the animated spinner
-        if percentage >= 100:
-            spinner = "✅"
-        elif "Upload" in ud_type:
-            spinner = "📤"
-        elif "Download" in ud_type:
-            spinner = "📥"
+        bar = choose_progress_style(percentage, 5)
+        status_action = (
+            "𝗨𝗣𝗟𝗢𝗔𝗗𝗜𝗡𝗚..."
+            if "Upload" in ud_type
+            else "𝗣𝗥𝗢𝗖𝗘𝗦𝗦𝗜𝗡𝗚..."
+            if "Processing" in ud_type
+            else "𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗜𝗡𝗚..."
+        )
+        indicator = session.current_indicator or "📥"
 
         text = PROGRESS_BAR.format(
-            kind=kind,
-            spinner=spinner,
-            sticker=sticker,
+            indicator=indicator,
+            status_action=status_action,
             filename=filename,
-            extension=extension,
-            link_label=link_label,
-            link=link,
             bar=bar,
             percent=round(percentage, 1),
-            current=humanbytes(current),
-            total=humanbytes(total),
+            size_pair=format_size_pair(current, total),
             speed=humanbytes(speed),
-            eta=convert(int(eta_seconds)),
-            theme=theme,
-            extra_title=extra_title,
-            extra_line1=extra_line1,
-            extra_line2=extra_line2,
+            eta=format_eta(eta_seconds),
         )
 
-        await message.edit_text(text=text)
-        sticker_file_id = get_progress_sticker_file_id()
-        if sticker_file_id and not session.telegram_sticker_attempted:
-            session.telegram_sticker_attempted = True
-            try:
-                session.telegram_sticker_message = await message.reply_sticker(
-                    sticker_file_id
-                )
-            except Exception:
-                logger.exception("Could not send the configured progress sticker.")
-        if percentage >= 100 and session.telegram_sticker_message is not None:
-            try:
-                await session.telegram_sticker_message.delete()
-            except Exception:
-                logger.exception("Could not remove the completed progress sticker.")
-            session.telegram_sticker_message = None
+        session.current_text = text
+        session.current_indicator = indicator
+        await _edit_message_text(message, text)
+        await start_loading_animation(message, session)
         session.last_update = now
+        if percentage >= 100 and session.complete_on_progress:
+            await complete_loading_animation(message, session)
     except Exception as e:
         logger.exception("Progress bar update failed: %s", e)
 
