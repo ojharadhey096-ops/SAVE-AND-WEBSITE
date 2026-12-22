@@ -61,6 +61,20 @@ async def safe_edit(message, text, **kwargs):
         return None
 
 
+async def _delete_batch_progress_messages(chat_id, message_ids):
+    """Delete batch progress messages in Telegram-safe chunks."""
+    for offset in range(0, len(message_ids), 100):
+        chunk = message_ids[offset : offset + 100]
+        try:
+            await app.delete_messages(chat_id, chunk)
+        except Exception:
+            logger.warning(
+                "Could not delete batch progress messages in chat %s",
+                chat_id,
+                exc_info=True,
+            )
+
+
 @app.on_message(
     filters.command("setprogresssticker")
     & filters.private
@@ -1036,7 +1050,7 @@ async def _run_batch_link_job(payload):
     status_message = await app.get_messages(chat_id, int(payload["status_message_id"]))
     if not status_message:
         status_message = await app.send_message(chat_id, "📦 Resuming your queued batch...")
-
+    progress_message_ids = []
     lock = link_queue_locks.setdefault(user_id, asyncio.Lock())
     try:
         async with lock:
@@ -1088,6 +1102,7 @@ async def _run_batch_link_job(payload):
                         f"📦 Batch progress: {processed_count}/{total_messages} complete\n"
                         f"Current message: {message_id}\nFailed: {len(failed_message_ids)}",
                     )
+                    progress_message_ids.append(msg.id)
                     url = start_id
                     try:
                         b_chat, _, b_thread, b_story = parse_telegram_link(start_id)
@@ -1175,6 +1190,7 @@ async def _run_batch_link_job(payload):
                 logger.exception("Batch processing failed for user %s", user_id)
                 raise
             finally:
+                await _delete_batch_progress_messages(chat_id, progress_message_ids)
                 if userbot:
                     try:
                         await userbot.stop()

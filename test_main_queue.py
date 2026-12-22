@@ -22,6 +22,15 @@ class FakeStatusMessage:
         pass
 
 
+class FakeBatchProgressMessage:
+    def __init__(self, message_id):
+        self.id = message_id
+        self.chat = SimpleNamespace(id=123)
+
+    async def edit_text(self, _text):
+        pass
+
+
 class FakeMessage:
     def __init__(self, text):
         self.text = text
@@ -49,6 +58,76 @@ def test_single_link_queues_without_asking_for_destination(monkeypatch):
 
     assert manager.submissions[0][0:2] == ("downloads", "single_link")
     assert manager.submissions[0][2]["link"] == "https://t.me/source/10"
+
+
+def test_batch_progress_messages_are_deleted_after_completion(monkeypatch):
+    deleted = []
+    progress_messages = iter(
+        FakeBatchProgressMessage(message_id)
+        for message_id in (201, 202)
+    )
+    status_message = FakeBatchProgressMessage(50)
+    request_message = SimpleNamespace(id=10)
+
+    class FakeClient:
+        def __init__(*_args, **_kwargs):
+            pass
+
+        async def start(self):
+            pass
+
+        async def stop(self):
+            pass
+
+    class FakeManager:
+        async def checkpoint(self, _task_id, _payload):
+            pass
+
+    async def get_messages(_chat_id, message_id):
+        if message_id == 10:
+            return request_message
+        return status_message
+
+    async def send_message(_chat_id, text):
+        if text.startswith("📦 Batch progress"):
+            return next(progress_messages)
+        return FakeStatusMessage()
+
+    async def delete_messages(chat_id, message_ids):
+        deleted.append((chat_id, message_ids))
+
+    async def get_data(_user_id):
+        return {"session": "session"}
+
+    async def get_msg(*_args, **_kwargs):
+        return "success"
+
+    async def no_sleep(_seconds):
+        pass
+
+    monkeypatch.setattr(bot_main, "Client", FakeClient)
+    monkeypatch.setattr(bot_main, "get_msg", get_msg)
+    monkeypatch.setattr(bot_main, "get_worker_manager", lambda: FakeManager())
+    monkeypatch.setattr(bot_main.db, "get_data", get_data)
+    monkeypatch.setattr(bot_main.app, "get_messages", get_messages)
+    monkeypatch.setattr(bot_main.app, "send_message", send_message)
+    monkeypatch.setattr(bot_main.app, "delete_messages", delete_messages)
+    monkeypatch.setattr(bot_main.asyncio, "sleep", no_sleep)
+
+    payload = {
+        "_task_id": "task",
+        "user_id": 123,
+        "chat_id": 123,
+        "request_message_id": 10,
+        "status_message_id": 50,
+        "start_link": "https://t.me/source/10",
+        "start_message_id": 10,
+        "end_message_id": 11,
+    }
+
+    asyncio.run(bot_main._run_batch_link_job(payload))
+
+    assert deleted == [(123, [201, 202])]
 
 
 def test_batch_no_uses_configured_default_destination(monkeypatch):

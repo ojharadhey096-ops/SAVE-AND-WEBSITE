@@ -534,7 +534,9 @@ def test_private_message_forward_uses_saved_output_destination(monkeypatch):
     async def fake_log_clone_operation(*args, **kwargs):
         pass
 
-    async def fake_trigger_stream_link_notifications(sender, result_msg, file_path):
+    async def fake_trigger_stream_link_notifications(
+        sender, result_msg, file_path, **_kwargs
+    ):
         link_notifications.append((sender, result_msg.id, file_path))
 
     monkeypatch.setattr(get_func, "get_user_chat_id", lambda user_id, default: -100987)
@@ -560,7 +562,7 @@ def test_private_message_forward_uses_saved_output_destination(monkeypatch):
     asyncio.run(run())
 
     assert forwarded_to == [-100987]
-    assert link_notifications == [(123, 99, "/tmp/forwarded-media.mp4")]
+    assert link_notifications == []
 
 
 def test_public_message_copy_targets_selected_forum_topic(monkeypatch):
@@ -617,4 +619,4 @@ def test_public_message_copy_targets_selected_forum_topic(monkeypatch):
 
     assert copy_targets == [-100987]
     assert copy_options["reply_to_message_id"] == 55
-    assert stream_link_senders == [123]
+    assert stream_link_senders == []

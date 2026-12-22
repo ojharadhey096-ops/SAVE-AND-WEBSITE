@@ -235,20 +235,34 @@ async def get_msg(
                             if file:
                                 if destination_folder:
                                     await trigger_stream_link_notifications(
-                                        sender, forwarded, file, destination_folder
+                                        sender,
+                                        forwarded,
+                                        file,
+                                        destination_folder,
+                                        is_batch=is_batch,
                                     )
                                 else:
                                     await trigger_stream_link_notifications(
-                                        sender, forwarded, file
+                                        sender,
+                                        forwarded,
+                                        file,
+                                        is_batch=is_batch,
                                     )
                             else:
                                 if destination_folder:
                                     await trigger_stream_link_notifications(
-                                        sender, forwarded, None, destination_folder
+                                        sender,
+                                        forwarded,
+                                        None,
+                                        destination_folder,
+                                        is_batch=is_batch,
                                     )
                                 else:
                                     await trigger_stream_link_notifications(
-                                        sender, forwarded, None
+                                        sender,
+                                        forwarded,
+                                        None,
+                                        is_batch=is_batch,
                                     )
                         except Exception as link_error:
                             logger.exception(
@@ -256,11 +270,18 @@ async def get_msg(
                             )
                             if destination_folder:
                                 await trigger_stream_link_notifications(
-                                    sender, forwarded, None, destination_folder
+                                    sender,
+                                    forwarded,
+                                    None,
+                                    destination_folder,
+                                    is_batch=is_batch,
                                 )
                             else:
                                 await trigger_stream_link_notifications(
-                                    sender, forwarded, None
+                                    sender,
+                                    forwarded,
+                                    None,
+                                    is_batch=is_batch,
                                 )
                         try:
                             await userbot.send_message(
@@ -433,10 +454,19 @@ async def get_msg(
                         logger.error(f"Failed to copy to CLONE_LOG_CHANNEL: {e}")
                     if destination_folder:
                         await trigger_stream_link_notifications(
-                            sender, safe_repo, file, destination_folder
+                            sender,
+                            safe_repo,
+                            file,
+                            destination_folder,
+                            is_batch=is_batch,
                         )
                     else:
-                        await trigger_stream_link_notifications(sender, safe_repo, file)
+                        await trigger_stream_link_notifications(
+                            sender,
+                            safe_repo,
+                            file,
+                            is_batch=is_batch,
+                        )
                     
                     # Log clone operation
                     asyncio.create_task(log_clone_operation(app, msg, "PHOTO CLONE", sender, file, final_caption))
@@ -541,10 +571,19 @@ async def get_msg(
                         logger.error(f"Failed to copy to CLONE_LOG_CHANNEL: {e}")
                     if destination_folder:
                         await trigger_stream_link_notifications(
-                            sender, safe_repo, file, destination_folder
+                            sender,
+                            safe_repo,
+                            file,
+                            destination_folder,
+                            is_batch=is_batch,
                         )
                     else:
-                        await trigger_stream_link_notifications(sender, safe_repo, file)
+                        await trigger_stream_link_notifications(
+                            sender,
+                            safe_repo,
+                            file,
+                            is_batch=is_batch,
+                        )
 
                     # Log clone operation
                     asyncio.create_task(log_clone_operation(app, msg, "DOCUMENT CLONE", sender, file, caption))
@@ -627,10 +666,19 @@ async def get_msg(
                         logger.error(f"Failed to copy to CLONE_LOG_CHANNEL: {e}")
                     if destination_folder:
                         await trigger_stream_link_notifications(
-                            sender, safe_repo, file, destination_folder
+                            sender,
+                            safe_repo,
+                            file,
+                            destination_folder,
+                            is_batch=is_batch,
                         )
                     else:
-                        await trigger_stream_link_notifications(sender, safe_repo, file)
+                        await trigger_stream_link_notifications(
+                            sender,
+                            safe_repo,
+                            file,
+                            is_batch=is_batch,
+                        )
 
                     # Log clone operation
                     asyncio.create_task(log_clone_operation(app, msg, "VIDEO CLONE", sender, file, caption))
@@ -692,10 +740,19 @@ async def get_msg(
                         logger.error(f"Failed to copy to CLONE_LOG_CHANNEL: {e}")
                     if destination_folder:
                         await trigger_stream_link_notifications(
-                            sender, safe_repo, file, destination_folder
+                            sender,
+                            safe_repo,
+                            file,
+                            destination_folder,
+                            is_batch=is_batch,
                         )
                     else:
-                        await trigger_stream_link_notifications(sender, safe_repo, file)
+                        await trigger_stream_link_notifications(
+                            sender,
+                            safe_repo,
+                            file,
+                            is_batch=is_batch,
+                        )
 
                     # Log clone operation
                     asyncio.create_task(log_clone_operation(app, msg, "MEDIA CLONE", sender, file, caption))
@@ -791,9 +848,15 @@ async def share_stream_link(
 
 
 async def trigger_stream_link_notifications(
-    sender, result_msg, file_path, folder_override=None
+    sender,
+    result_msg,
+    file_path,
+    folder_override=None,
+    is_batch=False,
 ):
     """Generate one website-player response after a media transfer."""
+    if is_batch:
+        return
     try:
         if folder_override:
             await notify_stream_links(
@@ -889,7 +952,7 @@ async def copy_message_with_chat_id(
             except Exception as e:
                 logger.error(f"Failed to copy to CLONE_LOG_CHANNEL: {e}")
 
-            if msg.media:
+            if msg.media and not is_batch:
                 await share_stream_link(sender, result)
 
         if msg.pinned_message:
